@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notas e Tarefas</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; font: 14px "Segoe UI", system-ui, sans-serif; color: #222; background: #fff; }
+  .linha { display: flex; gap: 6px; margin-bottom: 10px; }
+  button, input, select, textarea { font: inherit; }
+  button { cursor: pointer; border: 1px solid #ccc; background: #f5f5f5; border-radius: 4px; padding: 6px 10px; }
+  button.ativo, button.principal { background: #185abd; border-color: #185abd; color: #fff; }
+  .linha > .aba, .linha > input, .linha > select { flex: 1; min-width: 0; }
+  input[type=text], select, textarea { border: 1px solid #ccc; border-radius: 4px; padding: 6px 8px; }
+  textarea { width: 100%; height: 60vh; resize: vertical; }
+  ul { list-style: none; padding: 0; margin: 0 0 10px; }
+  li { display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; border-bottom: 1px solid #eee; }
+  li span { flex: 1; overflow-wrap: anywhere; }
+  li.feita span { text-decoration: line-through; color: #888; }
+  li button { border: 0; background: none; padding: 0 4px; color: #888; }
+  small { color: #666; display: block; margin-top: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="linha">
+    <select id="ambito" aria-label="Onde guardar">
+      <option value="doc">Deste documento</option>
+      <option value="geral">Gerais (todos os documentos)</option>
+    </select>
+  </div>
+  <div class="linha">
+    <button class="aba ativo" id="abaTarefas">Tarefas</button>
+    <button class="aba" id="abaNotas">Notas</button>
+  </div>
+
+  <section id="tarefas">
+    <form class="linha" id="form">
+      <input type="text" id="nova" placeholder="Nova tarefa..." autocomplete="off">
+      <button class="principal">Adicionar</button>
+    </form>
+    <ul id="lista"></ul>
+    <div class="linha">
+      <button id="limpar">Apagar concluídas</button>
+    </div>
+    <small id="contador"></small>
+  </section>
+
+  <section id="notas" hidden>
+    <textarea id="texto" placeholder="Escreva aqui as suas notas..."></textarea>
+  </section>
+
+  <small id="estado"></small>
+
+<script>
+const CHAVE = "notasTarefas";
+const $ = id => document.getElementById(id);
+let noWord = false;
+let dados = { tarefas: [], notas: "" };
+
+function ler() {
+  let guardado = null;
+  try {
+    if ($("ambito").value === "doc" && noWord) {
+      guardado = Office.context.document.settings.get(CHAVE);
+    } else {
+      guardado = JSON.parse(localStorage.getItem(CHAVE + "." + $("ambito").value));
+    }
+  } catch (e) { $("estado").textContent = "Não foi possível ler os dados."; }
+  dados = Object.assign({ tarefas: [], notas: "" }, guardado);
+  $("texto").value = dados.notas;
+  desenhar();
+}
+
+let espera;
+function gravarNoDocumento() {
+  Office.context.document.settings.saveAsync(r => {
+    $("estado").textContent = r.status === Office.AsyncResultStatus.Succeeded
+      ? "Guarde o documento para manter as alterações."
+      : "Erro ao guardar: " + r.error.message;
+  });
+}
+
+function guardar() {
+  try {
+    if ($("ambito").value === "doc" && noWord) {
+      Office.context.document.settings.set(CHAVE, dados);
+      clearTimeout(espera);
+      espera = setTimeout(gravarNoDocumento, 400);
+    } else {
+      localStorage.setItem(CHAVE + "." + $("ambito").value, JSON.stringify(dados));
+      $("estado").textContent = "Guardado neste computador.";
+    }
+  } catch (e) { $("estado").textContent = "Erro ao guardar: " + e.message; }
+}
+
+function desenhar() {
+  $("lista").replaceChildren(...dados.tarefas.map((t, i) => {
+    const li = document.createElement("li");
+    li.className = t.feita ? "feita" : "";
+    const caixa = document.createElement("input");
+    caixa.type = "checkbox";
+    caixa.checked = t.feita;
+    caixa.onchange = () => { t.feita = caixa.checked; guardar(); desenhar(); };
+    const texto = document.createElement("span");
+    texto.textContent = t.texto;
+    texto.title = "Duplo clique para editar";
+    texto.ondblclick = () => {
+      const campo = document.createElement("input");
+      campo.type = "text";
+      campo.value = t.texto;
+      campo.style.flex = "1";
+      campo.onkeydown = e => {
+        if (e.key === "Enter") campo.blur();
+        if (e.key === "Escape") { campo.value = t.texto; campo.blur(); }
+      };
+      campo.onblur = () => { t.texto = campo.value.trim() || t.texto; guardar(); desenhar(); };
+      texto.replaceWith(campo);
+      campo.focus();
+    };
+    const apagar = document.createElement("button");
+    apagar.textContent = "✕";
+    apagar.title = "Apagar";
+    apagar.onclick = () => { dados.tarefas.splice(i, 1); guardar(); desenhar(); };
+    li.append(caixa, texto, apagar);
+    return li;
+  }));
+  const falta = dados.tarefas.filter(t => !t.feita).length;
+  $("contador").textContent = dados.tarefas.length ? "Por fazer: " + falta : "Ainda não há tarefas.";
+}
+
+function mostrar(aba) {
+  $("tarefas").hidden = aba !== "tarefas";
+  $("notas").hidden = aba !== "notas";
+  $("abaTarefas").classList.toggle("ativo", aba === "tarefas");
+  $("abaNotas").classList.toggle("ativo", aba === "notas");
+}
+
+function iniciar() {
+  $("abaTarefas").onclick = () => mostrar("tarefas");
+  $("abaNotas").onclick = () => mostrar("notas");
+  $("ambito").onchange = () => { $("estado").textContent = ""; ler(); };
+  $("form").onsubmit = e => {
+    e.preventDefault();
+    const texto = $("nova").value.trim();
+    if (!texto) return;
+    dados.tarefas.push({ texto, feita: false });
+    $("nova").value = "";
+    guardar(); desenhar();
+  };
+  $("limpar").onclick = () => { dados.tarefas = dados.tarefas.filter(t => !t.feita); guardar(); desenhar(); };
+  $("texto").oninput = () => { dados.notas = $("texto").value; guardar(); };
+  ler();
+}
+
+if (window.Office) {
+  Office.onReady(info => { noWord = info.host === Office.HostType.Word; iniciar(); });
+} else {
+  iniciar();
+}
+</script>
+</body>
+</html>
